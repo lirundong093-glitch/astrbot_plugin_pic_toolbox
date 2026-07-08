@@ -6,6 +6,7 @@ import re
 import time
 import uuid
 from PIL import Image
+from urllib.parse import unquote, urlparse
 
 import astrbot.api.message_components as Comp
 from astrbot.api import logger
@@ -25,15 +26,58 @@ os.makedirs(TMP_DIR, exist_ok=True)
 
 def _download_sync(url: str, path: str) -> bool:
     import requests
+    import shutil
+
     try:
-        r = requests.get(url, timeout=30, headers={"User-Agent": "AstrBot/pic_toolbox"})
+        source = str(url)
+
+        # AstrBot/QQ 适配器有时会把图片（尤其是表情包/GIF）落到本地临时目录，
+        # Comp.Image.file 里拿到的是类似 /root/data/temp/media_image_xxx.gif 的本地路径。
+        # 这种路径不能交给 requests.get()，否则会报 “No scheme supplied”。
+        if os.path.exists(source):
+            shutil.copyfile(source, path)
+            return True
+
+        parsed = urlparse(source)
+        if parsed.scheme == "file":
+            local_path = _local_reference_to_path(source)
+            if not local_path.exists():
+                raise FileNotFoundError(local_path)
+            shutil.copyfile(str(local_path), path)
+            return True
+
+        if not parsed.scheme:
+            raise ValueError(f"本地图片文件不存在或不可访问: {source}")
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError(f"不支持的图片来源协议: {parsed.scheme}")
+
+        r = requests.get(source, timeout=30, headers={"User-Agent": "AstrBot/pic_toolbox"})
         r.raise_for_status()
         with open(path, "wb") as f:
             f.write(r.content)
         return True
     except Exception as e:
-        logger.error(f"[pic_toolbox] 下载失败: {e}")
+        logger.error(f"[pic_toolbox] 获取图片失败: {e}")
         return False
+
+def _local_reference_to_path(file_path: str) -> Path:
+    """将普通路径或 file URI 转换为本地路径。"""
+    if not isinstance(file_path, str):
+        raise ValueError("本地路径必须是字符串")
+
+    parsed = urlparse(file_path)
+    if parsed.scheme.lower() != "file":
+        return Path(file_path)
+
+    netloc = unquote(parsed.netloc or "")
+    path = unquote(parsed.path or "")
+    if re.fullmatch(r"[A-Za-z]:", netloc):
+        return Path(f"{netloc}{path}")
+    if re.match(r"^/[A-Za-z]:/", path):
+        path = path[1:]
+    if netloc and netloc.lower() != "localhost":
+        path = f"//{netloc}{path}"
+    return Path(path)
 
 def _is_gif(path: str) -> bool:
     try:
@@ -343,15 +387,73 @@ class PicToolboxPlugin(Star):
                 chain = getattr(comp, "chain", None) or []
                 for rc in chain:
                     if isinstance(rc, Comp.Image):
-                        url = getattr(rc, "url", None) or getattr(rc, "file", None)
-                        if url:
-                            return url
+                        source = PicToolboxPlugin._extract_from_image_component(rc, event)
+                        if source:
+                            return source
         for comp in event.get_messages():
             if isinstance(comp, Comp.Image):
-                url = getattr(comp, "url", None) or getattr(comp, "file", None)
-                if url:
-                    return url
+                source = PicToolboxPlugin._extract_from_image_component(comp, event)
+                if source:
+                    return source
         return None
+
+    @staticmethod
+    def _extract_from_image_component(component: Comp.Image, event=None) -> str | None:
+        # AstrBot 4.26.0+ 会将媒体落到本地，并把路径放入 path/file。
+        for attr_name in ["path", "file", "url", "data", "content"]:
+            if hasattr(component, attr_name):
+                attr_value = getattr(component, attr_name)
+                if isinstance(attr_value, str) and attr_value:
+                    return PicToolboxPlugin._recover_original_gif(event, attr_value)
+        return None
+
+    @staticmethod
+    def _get_trusted_event_media_paths(event) -> list[str]:
+        """获取 AstrBot 为当前事件登记的临时媒体路径。"""
+        paths = getattr(event, "_temporary_local_files", None)
+        if not isinstance(paths, (list, tuple, set)):
+            return []
+        return [str(path) for path in paths if isinstance(path, (str, Path))]
+
+    @staticmethod
+    def _recover_original_gif(event, source: str) -> str:
+        """在 AstrBot 4.26.0 的 JPEG 预处理结果前找回原始 GIF。"""
+        if event is None:
+            return source
+
+        try:
+            source_path = _local_reference_to_path(source)
+        except (OSError, ValueError):
+            return source
+
+        if (
+            source_path.suffix.lower() not in {".jpg", ".jpeg"}
+            or not source_path.name.startswith("media_image_")
+        ):
+            return source
+
+        tracked_paths = PicToolboxPlugin._get_trusted_event_media_paths(event)
+        try:
+            source_resolved = source_path.resolve()
+        except OSError:
+            return source
+
+        for index, tracked in enumerate(tracked_paths):
+            try:
+                tracked_path = _local_reference_to_path(tracked).resolve()
+                if tracked_path != source_resolved or index == 0:
+                    continue
+                original_path = _local_reference_to_path(tracked_paths[index - 1]).resolve()
+                if not original_path.is_file():
+                    return source
+                with original_path.open("rb") as file:
+                    if file.read(6) in {b"GIF87a", b"GIF89a"}:
+                        logger.debug("[pic_toolbox] 从 AstrBot 临时文件记录中恢复原始 GIF")
+                        return str(original_path)
+            except OSError:
+                return source
+
+        return source
 
     async def _download_and_process(self, event: AstrMessageEvent,
                                      image_url: str, processor, label: str,
