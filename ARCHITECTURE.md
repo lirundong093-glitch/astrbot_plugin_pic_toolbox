@@ -47,7 +47,8 @@
          ▼           ▼           ▼              ▼
     ┌─────────────────────────────────────────────────┐
     │  _download_and_process / _dual_avatar            │
-    │  └─ 下载 → 处理 → 返回 → 异步清理                  │
+    │  _extract_as_file（提取：原图原样 → 文件消息）      │
+    │  └─ 解析 → 处理 → 返回 → 异步清理                  │
     └─────────────────────┬───────────────────────────┘
                           │
                           ▼
@@ -148,13 +149,20 @@ if not self._match_mode and not actual_cmd.startswith("/"):
 ### 4.1 单图处理（`_download_and_process`）
 
 ```
-┌──────────┐     ┌──────────────┐     ┌───────────┐     ┌──────────┐
-│ 图片 URL │ ──▶ │  下载到 tmp   │ ──▶ │ processor │ ──▶ │  Comp.Image │
-└──────────┘     └──────────────┘     └───────────┘     └──────────┘
-                       │                     │                │
-                       ▼                     ▼                ▼
-                 _download_sync      meme/*.py 函数    10s 后清理
+图片引用（http / file:// / base64 / 本地路径）
+        │
+        ▼
+MediaResolver(ref, media_type="image").as_path()
+        │   ← 核心统一解析：远程资源落临时文件，退出时自动清理；
+        │     本地路径原样使用，不复制、不删除调用方的文件
+        ▼
+processor(input_path, output_path)      ← meme/*.py
+        │
+        ▼
+Comp.Image(file=output_path)            → 发送后 10s 清理
 ```
+
+`MediaResolver` 由 AstrBot 核心提供（`astrbot.core.utils.media_utils`），支持 http(s)、`file://`、`base64://`、`data:` 和本地路径，插件不再自己处理下载。AstrBot 4.29+ 的预处理阶段会把消息图片统一落成本地临时文件，并把 `Image.url/file` 改写成裸路径，所以这里必须接受本地路径。
 
 所有单图 processor 签名为：
 
@@ -168,12 +176,12 @@ def processor(input_path: str, output_path: str) -> str:
 用于 `操你` / `抽你` 两个双人互动表情包：
 
 ```
-发送者 QQ ──▶ 下载头像 ──┐
-                        ├──▶ do.generate_do / lash.generate_lash ──▶ Comp.Image
-被 @ 者 QQ ──▶ 下载头像 ──┘
+发送者 QQ ──▶ MediaResolver 解析头像 ──┐
+                                       ├──▶ do.generate_do / lash.generate_lash ──▶ Comp.Image
+被 @ 者 QQ ──▶ MediaResolver 解析头像 ─┘
 ```
 
-> 两个头像均通过 QQ 头像 API 获取，签名不同：`(c_path, t_path, o_path)`。
+> 两个头像均通过 QQ 头像 API 获取，统一交给核心 `MediaResolver` 下载（临时文件由解析器清理）；processor 签名 `(c_path, t_path, o_path)`。
 
 ### 4.3 各处理模块函数签名
 
@@ -189,6 +197,20 @@ def processor(input_path: str, output_path: str) -> str:
 | `do` | `generate_do` | `(char1_path, char2_path, output) -> None` |
 | `lash` | `generate_lash` | `(char1_path, char2_path, output) -> None` |
 | `behead` | `generate_behead` | `(input, output) -> str` |
+
+### 4.4 文件提取（`_extract_as_file`）
+
+`提取` 不改动图片内容，只把原文件以**文件消息**发出去（保留原始画质与 GIF 全部帧）：
+
+```
+图片引用 ──▶ MediaResolver.as_path() ──▶ 复制到 {tmp_dir}/pt_file_*  ──▶ Comp.File
+                                                                          │
+                                                          发送后 60s 清理（上传比图片慢）
+```
+
+- 文件名 `image_<uuid8>.<ext>`；`@用户` 来源为 `avatar_<QQ>_<uuid8>.<ext>`
+- NapCat 的文件消息段必须同时带 `file`（本地路径）和 `url`（`file://` URI），只给 `file` 会报「文件消息缺少参数」
+- 走 `Comp.File`（消息链），不是 `upload_group_file`（群文件列表），因此不留永久群文件
 
 ---
 
@@ -277,21 +299,23 @@ def unfold_frames(gif) -> (list[Image], list[int]):
 ## 7. 图片来源优先级
 
 ```python
-def _extract_image_url(event) -> str | None:
+def _extract_image_ref(event) -> str | None:
     # 1. 引用回复中的图片
     for comp in event.get_messages():
         if isinstance(comp, Comp.Reply):
             for rc in comp.chain:
                 if isinstance(rc, Comp.Image):
-                    return rc.url
+                    return rc.url or rc.file
 
     # 2. 直接发送的图片
     for comp in event.get_messages():
         if isinstance(comp, Comp.Image):
-            return comp.url
+            return comp.url or comp.file
 
     return None
 ```
+
+返回值是一个“媒体引用”，可能是 http(s) 链接、`file://` URI，也可能是 AstrBot 预处理后的本地临时路径；后续统一交给 `MediaResolver` 解析，插件内部不假设它是 URL。
 
 在全指令处理中，优先级为：
 
@@ -307,18 +331,18 @@ def _extract_image_url(event) -> str | None:
 ### 8.1 临时文件命名
 
 ```
-{tmp_dir}/pt_in_{pid}_{uuid8}.tmp   → 输入文件
 {tmp_dir}/pt_out_{pid}_{uuid8}.gif  → 输出文件（或 .png）
+{tmp_dir}/pt_da_o_{pid}_{uuid8}.gif → 双头像输出文件
 ```
 
-使用 PID + UUID 避免并发生成时的冲突。双头像模式使用 `pt_da_*` 前缀。
+使用 PID + UUID 避免并发生成时的冲突。插件不再生成输入文件：输入由 `MediaResolver` 解析，本地路径直接使用，远程资源落在核心 temp 目录并由 `as_path()` 在退出时清理。
 
 ### 8.2 清理时序
 
 ```
 处理完成
   │
-  ├─ 立即删除输入文件 (finally 块)
+  ├─ 退出 MediaResolver 上下文，自动清理它下载的临时文件（本地路径不删）
   │
   └─ 返回 Comp.Image 给 AstrBot
        │

@@ -6,13 +6,13 @@
 
 # 🖼️ 图片处理工具箱 (astrbot_plugin_pic_toolbox)
 
-基于 AstrBot 框架的群聊图片 / 头像处理插件，支持静态图和 GIF 的反色、翻转、旋转、镜像对称、调速，以及摸头杀、发射、撅人、鞭笞、砍头等一系列趣味表情包生成。所有 GIF 处理统一使用增量帧展开管道，保留原图时长、透明度与循环信息。
+基于 AstrBot 框架的群聊图片 / 头像处理插件，支持静态图和 GIF 的反色、翻转、旋转、镜像对称、调速、原图文件提取，以及摸头杀、发射、撅人、鞭笞、砍头等一系列趣味表情包生成。所有 GIF 处理统一使用增量帧展开管道，保留原图时长、透明度与循环信息。
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.2.0-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-v1.3.0-blue" alt="Version">
   <img src="https://img.shields.io/badge/Python-3.8%2B-blue" alt="Python">
   <img src="https://img.shields.io/badge/AstrBot-%E6%8F%92%E4%BB%B6%E6%A1%86%E6%9E%B6-brightgreen" alt="AstrBot">
-  <img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License">
+  <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
 </p>
 
 ---
@@ -51,12 +51,18 @@
 
 > **双人头指令说明**：`操你` 和 `抽你` 需要同时获取指令发送者与被 @ 者的头像，因此 **必须 @一个目标用户**，否则会提示「请 @ 一个目标！」。
 
+### 📄 文件提取
+
+| 指令 | 说明 | 图片来源 |
+| :--- | :--- | :--- |
+| `提取` | 把原图 / GIF / `@用户` 头像 **原样以文件形式**发到群里，不重新编码，保留原始画质与全部动图帧 | 引用回复图片 / 直接发送图片 / `@用户`取头像 |
+
 ### 通用特性
 
 - **图片来源**：按优先级依次尝试 ①引用回复中的图片 ②直接发送的图片 ③ `@用户` 的 QQ 头像（需开启 `enable_at_avatar`）
 - **GIF 支持**：所有变换类指令均正确处理 GIF 增量帧，保留时长、透明度与循环信息
-- **精准匹配**：`match_mode` 开启后可直接发送词语触发，无需 `/` 前缀，参考了插件[astrbot-plugin-pic-mirror](https://github.com/FenChen0211/astrbot-plugin-pic-mirror)
-- **自动清理**：启动时清理超过 1 小时的残留临时文件，处理后 10 秒自动删除输出文件
+- **精准匹配**：`match_mode` 开启后可直接发送词语触发，无需 `/` 前缀
+- **自动清理**：启动时清理超过 1 小时的残留临时文件，处理后 10 秒自动删除输出文件（`提取` 的文件留 60 秒，等文件上传完成）
 
 ---
 
@@ -110,7 +116,7 @@ cp -r astrbot_plugin_pic_toolbox /path/to/astrbot/addons/plugins/
 ### 2. 安装依赖
 
 ```bash
-pip install Pillow>=10.0.0 requests>=2.25.0
+pip install Pillow>=10.0.0 numpy>=1.24.0
 ```
 
 **可选依赖**（`发射` 指令需要人脸检测功能）：
@@ -216,7 +222,7 @@ astrbot_plugin_pic_toolbox/
 
 ## 📝 许可证
 
-[GNU AGPL v3.0 License](LICENSE)
+[MIT License](LICENSE)
 
 ---
 
@@ -224,7 +230,6 @@ astrbot_plugin_pic_toolbox/
 
 - [B1gM8c/Petpet](https://github.com/B1gM8c/Petpet) — 摸头杀原始算法
 - [meme-generator](https://github.com/MeetWq/meme-generator) — 发射 / 撅人 / 鞭笞 / 砍头表情包灵感来源
-- [astrbot-plugin-pic-mirror](https://github.com/FenChen0211/astrbot-plugin-pic-mirror)
 - [AstrBot](https://github.com/AstrBotDevs/AstrBot) — 机器人框架
 - [Pillow (PIL)](https://python-pillow.org/) — 图像处理核心库
 - [OpenCV](https://opencv.org/) — 人脸检测（`发射` 指令）

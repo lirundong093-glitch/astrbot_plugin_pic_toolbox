@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+import shutil
 import time
 import uuid
 from PIL import Image
@@ -14,6 +15,7 @@ from astrbot.api.event.filter import EventMessageType
 from astrbot.api.star import Context, Star
 from pathlib import Path
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+from astrbot.core.utils.media_utils import MediaResolver
 
 from .meme import gif_speed, invert, flip, petpet, mirror, shoot, do, lash, behead, rotate
 
@@ -23,17 +25,22 @@ os.makedirs(TMP_DIR, exist_ok=True)
 
 # ── 工具函数 ────────────────────────────────────
 
-def _download_sync(url: str, path: str) -> bool:
-    import requests
+def _remove(path: str) -> bool:
     try:
-        r = requests.get(url, timeout=30, headers={"User-Agent": "AstrBot/pic_toolbox"})
-        r.raise_for_status()
-        with open(path, "wb") as f:
-            f.write(r.content)
+        os.remove(path)
         return True
-    except Exception as e:
-        logger.error(f"[pic_toolbox] 下载失败: {e}")
+    except OSError:
         return False
+
+
+def _schedule_cleanup(path: str, delay: float = 10.0) -> None:
+    """延迟删除临时文件，给 QQ 上传留出时间。"""
+    async def _cleanup():
+        await asyncio.sleep(delay)
+        if _remove(path):
+            logger.debug(f"[pic_toolbox] 清理临时文件: {os.path.basename(path)}")
+    asyncio.ensure_future(_cleanup())
+
 
 def _is_gif(path: str) -> bool:
     try:
@@ -79,21 +86,21 @@ class PicToolboxPlugin(Star):
 
         # ── 反色 ────────────────────────────
         if cmd_text == "反色":
-            image_url = None
+            image_ref = None
 
             # 头像：@用户
             if at_qq and self._enable_at_avatar:
-                image_url = QQ_AVATAR_URL.format(qq=at_qq)
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
 
             # 引用/直接图片
-            if not image_url:
-                image_url = self._extract_image_url(event)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
 
-            if not image_url:
+            if not image_ref:
                 return
 
             event.stop_event()
-            async for r in self._download_and_process(event, image_url, invert.invert_image, "反色"):
+            async for r in self._download_and_process(event, image_ref, invert.invert_image, "反色"):
                 yield r
             return
 
@@ -102,15 +109,15 @@ class PicToolboxPlugin(Star):
             if not self._match_mode and not actual_cmd.startswith("/"):
                 return
 
-            image_url = None
+            image_ref = None
             if at_qq and self._enable_at_avatar:
-                image_url = QQ_AVATAR_URL.format(qq=at_qq)
-            if not image_url:
-                image_url = self._extract_image_url(event)
-            if not image_url:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_url, flip.flip_horizontal, "左右翻转"):
+            async for r in self._download_and_process(event, image_ref, flip.flip_horizontal, "左右翻转"):
                 yield r
             return
 
@@ -119,15 +126,15 @@ class PicToolboxPlugin(Star):
             if not self._match_mode and not actual_cmd.startswith("/"):
                 return
 
-            image_url = None
+            image_ref = None
             if at_qq and self._enable_at_avatar:
-                image_url = QQ_AVATAR_URL.format(qq=at_qq)
-            if not image_url:
-                image_url = self._extract_image_url(event)
-            if not image_url:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_url, flip.flip_vertical, "上下翻转"):
+            async for r in self._download_and_process(event, image_ref, flip.flip_vertical, "上下翻转"):
                 yield r
             return
 
@@ -136,15 +143,15 @@ class PicToolboxPlugin(Star):
             if not self._match_mode and not actual_cmd.startswith("/"):
                 return
 
-            image_url = None
+            image_ref = None
             if at_qq and self._enable_at_avatar:
-                image_url = QQ_AVATAR_URL.format(qq=at_qq)
-            if not image_url:
-                image_url = self._extract_image_url(event)
-            if not image_url:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_url, rotate.rotate_clockwise, "顺时针"):
+            async for r in self._download_and_process(event, image_ref, rotate.rotate_clockwise, "顺时针"):
                 yield r
             return
 
@@ -153,15 +160,15 @@ class PicToolboxPlugin(Star):
             if not self._match_mode and not actual_cmd.startswith("/"):
                 return
 
-            image_url = None
+            image_ref = None
             if at_qq and self._enable_at_avatar:
-                image_url = QQ_AVATAR_URL.format(qq=at_qq)
-            if not image_url:
-                image_url = self._extract_image_url(event)
-            if not image_url:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_url, rotate.rotate_counterclockwise, "逆时针"):
+            async for r in self._download_and_process(event, image_ref, rotate.rotate_counterclockwise, "逆时针"):
                 yield r
             return
 
@@ -169,15 +176,15 @@ class PicToolboxPlugin(Star):
         if cmd_text == "左对称":
             if not self._match_mode and not actual_cmd.startswith("/"):
                 return
-            image_url = None
+            image_ref = None
             if at_qq and self._enable_at_avatar:
-                image_url = QQ_AVATAR_URL.format(qq=at_qq)
-            if not image_url:
-                image_url = self._extract_image_url(event)
-            if not image_url:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_url, mirror.mirror_left, "左对称"):
+            async for r in self._download_and_process(event, image_ref, mirror.mirror_left, "左对称"):
                 yield r
             return
 
@@ -185,15 +192,15 @@ class PicToolboxPlugin(Star):
         if cmd_text == "右对称":
             if not self._match_mode and not actual_cmd.startswith("/"):
                 return
-            image_url = None
+            image_ref = None
             if at_qq and self._enable_at_avatar:
-                image_url = QQ_AVATAR_URL.format(qq=at_qq)
-            if not image_url:
-                image_url = self._extract_image_url(event)
-            if not image_url:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_url, mirror.mirror_right, "右对称"):
+            async for r in self._download_and_process(event, image_ref, mirror.mirror_right, "右对称"):
                 yield r
             return
 
@@ -201,15 +208,15 @@ class PicToolboxPlugin(Star):
         if cmd_text == "上对称":
             if not self._match_mode and not actual_cmd.startswith("/"):
                 return
-            image_url = None
+            image_ref = None
             if at_qq and self._enable_at_avatar:
-                image_url = QQ_AVATAR_URL.format(qq=at_qq)
-            if not image_url:
-                image_url = self._extract_image_url(event)
-            if not image_url:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_url, mirror.mirror_top, "上对称"):
+            async for r in self._download_and_process(event, image_ref, mirror.mirror_top, "上对称"):
                 yield r
             return
 
@@ -217,15 +224,15 @@ class PicToolboxPlugin(Star):
         if cmd_text == "下对称":
             if not self._match_mode and not actual_cmd.startswith("/"):
                 return
-            image_url = None
+            image_ref = None
             if at_qq and self._enable_at_avatar:
-                image_url = QQ_AVATAR_URL.format(qq=at_qq)
-            if not image_url:
-                image_url = self._extract_image_url(event)
-            if not image_url:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_url, mirror.mirror_bottom, "下对称"):
+            async for r in self._download_and_process(event, image_ref, mirror.mirror_bottom, "下对称"):
                 yield r
             return
 
@@ -234,15 +241,15 @@ class PicToolboxPlugin(Star):
             if not self._match_mode and not actual_cmd.startswith("/"):
                 return
 
-            image_url = None
+            image_ref = None
             if at_qq and self._enable_at_avatar:
-                image_url = QQ_AVATAR_URL.format(qq=at_qq)
-            if not image_url:
-                image_url = self._extract_image_url(event)
-            if not image_url:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_url, petpet.generate_petpet, "摸头"):
+            async for r in self._download_and_process(event, image_ref, petpet.generate_petpet, "摸头"):
                 yield r
             return
 
@@ -250,15 +257,15 @@ class PicToolboxPlugin(Star):
         if cmd_text == "发射":
             if not self._match_mode and not actual_cmd.startswith("/"):
                 return
-            image_url = None
+            image_ref = None
             if at_qq and self._enable_at_avatar:
-                image_url = QQ_AVATAR_URL.format(qq=at_qq)
-            if not image_url:
-                image_url = self._extract_image_url(event)
-            if not image_url:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_url, shoot.generate_shoot, "发射"):
+            async for r in self._download_and_process(event, image_ref, shoot.generate_shoot, "发射"):
                 yield r
             return
 
@@ -293,18 +300,38 @@ class PicToolboxPlugin(Star):
             if not at_qq or not self._enable_at_avatar:
                 return
             event.stop_event()
-            image_url = QQ_AVATAR_URL.format(qq=at_qq)
-            async for r in self._download_and_process(event, image_url, behead.generate_behead, "杀"):
+            image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            async for r in self._download_and_process(event, image_ref, behead.generate_behead, "杀"):
+                yield r
+            return
+
+        # ── 提取（原图 / 头像 / GIF 以文件发送）──
+        if cmd_text == "提取":
+            if not self._match_mode and not actual_cmd.startswith("/"):
+                return
+
+            image_ref = None
+            stem = "image"
+            if at_qq and self._enable_at_avatar:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+                stem = f"avatar_{at_qq}"
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
+                return
+            event.stop_event()
+            async for r in self._extract_as_file(event, image_ref, stem):
                 yield r
             return
 
         # ── 调速（需精准匹配模式 或 显式 /）──
-        speed_match = re.match(r"^调速\s+([\d.]+)$", actual_cmd)
+        # 用 cmd_text（已剥掉前导 /），否则 "/调速 0.5" 永远匹配不到
+        speed_match = re.match(r"^调速\s+([\d.]+)$", cmd_text)
         if speed_match:
             if not self._match_mode and not actual_cmd.startswith("/"):
                 return
-            image_url = self._extract_image_url(event)
-            if not image_url:
+            image_ref = self._extract_image_ref(event)
+            if not image_ref:
                 return
             try:
                 speed = gif_speed.parse_speed(speed_match.group(1))
@@ -320,7 +347,7 @@ class PicToolboxPlugin(Star):
                 )
                 speed_result["warning"] = warning
             async for r in self._download_and_process(
-                event, image_url, proc, "调速",
+                event, image_ref, proc, "调速",
                 get_prefix=lambda: speed_result["warning"],
             ):
                 yield r
@@ -337,61 +364,52 @@ class PicToolboxPlugin(Star):
         return None
 
     @staticmethod
-    def _extract_image_url(event: AstrMessageEvent) -> str | None:
+    def _extract_image_ref(event: AstrMessageEvent) -> str | None:
+        """取引用图或当前消息的图片引用，可能是 http 链接、file:// 或本地路径。"""
         for comp in event.get_messages():
             if isinstance(comp, Comp.Reply):
                 chain = getattr(comp, "chain", None) or []
                 for rc in chain:
                     if isinstance(rc, Comp.Image):
-                        url = getattr(rc, "url", None) or getattr(rc, "file", None)
-                        if url:
-                            return url
+                        ref = getattr(rc, "url", None) or getattr(rc, "file", None)
+                        if ref:
+                            return ref
         for comp in event.get_messages():
             if isinstance(comp, Comp.Image):
-                url = getattr(comp, "url", None) or getattr(comp, "file", None)
-                if url:
-                    return url
+                ref = getattr(comp, "url", None) or getattr(comp, "file", None)
+                if ref:
+                    return ref
         return None
 
     async def _download_and_process(self, event: AstrMessageEvent,
-                                     image_url: str, processor, label: str,
+                                     image_ref: str, processor, label: str,
                                      get_prefix=None):
         uid = uuid.uuid4().hex[:8]  # 每次请求唯一标识，避免并发冲突
-        input_path = os.path.join(TMP_DIR, f"pt_in_{os.getpid()}_{uid}.tmp")
-        output_path = None
         loop = asyncio.get_event_loop()
-        ok = await loop.run_in_executor(None, _download_sync, image_url, input_path)
-        if not ok:
-            try:
-                os.remove(input_path)
-            except OSError:
-                pass
+        # 交给核心 MediaResolver 统一解析：http(s)/file:///base64/本地路径都支持。
+        # 远程资源会落临时文件并由 as_path() 在退出时清理；本地路径原样使用，不复制。
+        try:
+            async with MediaResolver(image_ref, media_type="image").as_path() as source:
+                input_path = str(source.path)
+                ext = ".gif" if _is_gif(input_path) else ".png"
+                output_path = os.path.join(TMP_DIR, f"pt_out_{os.getpid()}_{uid}{ext}")
+
+                try:
+                    await loop.run_in_executor(None, processor, input_path, output_path)
+                except Exception as e:
+                    logger.error(f"[pic_toolbox] {label} 失败: {e}")
+                    _remove(output_path)
+                    yield event.plain_result(f"处理失败: {e}")
+                    return
+        except Exception as e:
+            logger.error(f"[pic_toolbox] {label} 获取图片失败: {e}")
             yield event.plain_result("图片下载失败，请稍后重试。")
             return
 
-        ext = ".gif" if _is_gif(input_path) else ".png"
-        output_path = os.path.join(TMP_DIR, f"pt_out_{os.getpid()}_{uid}{ext}")
-
-        try:
-            await loop.run_in_executor(None, processor, input_path, output_path)
-        except Exception as e:
-            logger.error(f"[pic_toolbox] {label} 失败: {e}")
-            try:
-                os.remove(output_path)
-            except OSError:
-                pass
-            yield event.plain_result(f"处理失败: {e}")
-            return
-        finally:
-            try:
-                os.remove(input_path)
-            except OSError:
-                pass
-
-        if get_prefix:
-            prefix_text = get_prefix()
-        else:
-            prefix_text = None
+        prefix_text = get_prefix() if get_prefix else None
+        # 必须先调度清理再 yield：事件被 stop_event() 后 pipeline 会提前 aclose 生成器，
+        # yield 之后的代码不会执行，放在后面等于永远不清理。
+        _schedule_cleanup(output_path)
         if prefix_text:
             yield event.chain_result([
                 Comp.Plain(prefix_text + "\n"),
@@ -399,58 +417,58 @@ class PicToolboxPlugin(Star):
             ])
         else:
             yield event.chain_result([Comp.Image(file=str(output_path))])
-        # 延迟 10s 后清理输出文件（给 QQ 足够时间上传）
-        out = output_path
-        async def _cleanup():
-            await asyncio.sleep(10)
-            try:
-                os.remove(out)
-                logger.debug(f"[pic_toolbox] 清理临时文件: {os.path.basename(out)}")
-            except OSError:
-                pass
-        asyncio.ensure_future(_cleanup())
 
     async def _dual_avatar(self, event: AstrMessageEvent, at_qq: str, processor):
         """双头像处理：指令者 + 被 @ 者。"""
         sender_qq = event.get_sender_id()
         loop = asyncio.get_event_loop()
         uid = uuid.uuid4().hex[:8]
-        c_path = os.path.join(TMP_DIR, f"pt_da_c_{os.getpid()}_{uid}.png")
-        t_path = os.path.join(TMP_DIR, f"pt_da_t_{os.getpid()}_{uid}.png")
         o_path = os.path.join(TMP_DIR, f"pt_da_o_{os.getpid()}_{uid}.gif")
 
-        def _clean_inputs():
-            for p in (c_path, t_path):
+        try:
+            async with (
+                MediaResolver(QQ_AVATAR_URL.format(qq=sender_qq), media_type="image").as_path() as c_src,
+                MediaResolver(QQ_AVATAR_URL.format(qq=at_qq), media_type="image").as_path() as t_src,
+            ):
                 try:
-                    os.remove(p)
-                except OSError:
-                    pass
-
-        ok1 = await loop.run_in_executor(None, _download_sync, QQ_AVATAR_URL.format(qq=sender_qq), c_path)
-        ok2 = await loop.run_in_executor(None, _download_sync, QQ_AVATAR_URL.format(qq=at_qq), t_path)
-        if ok1 and ok2:
-            try:
-                processor(c_path, t_path, o_path)
-                yield event.chain_result([Comp.Image(file=str(o_path))])
-            except Exception as e:
-                yield event.plain_result(f"失败: {e}")
-                try:
-                    os.remove(o_path)
-                except OSError:
-                    pass
-            _clean_inputs()
-            out = o_path
-            async def _cleanup():
-                await asyncio.sleep(10)
-                try:
-                    os.remove(out)
-                    logger.debug(f"[pic_toolbox] 清理临时文件: {os.path.basename(out)}")
-                except OSError:
-                    pass
-            asyncio.ensure_future(_cleanup())
-        else:
-            _clean_inputs()
+                    await loop.run_in_executor(
+                        None, processor, str(c_src.path), str(t_src.path), o_path
+                    )
+                except Exception as e:
+                    logger.error(f"[pic_toolbox] 双头像处理失败: {e}")
+                    _remove(o_path)
+                    yield event.plain_result(f"失败: {e}")
+                    return
+        except Exception as e:
+            logger.error(f"[pic_toolbox] 头像获取失败: {e}")
             yield event.plain_result("下载失败")
+            return
+
+        _schedule_cleanup(o_path)
+        yield event.chain_result([Comp.Image(file=str(o_path))])
+
+    async def _extract_as_file(self, event: AstrMessageEvent, image_ref: str, stem: str):
+        """把头像 / 图片 / GIF 原样复制后以文件发送，不重新编码，保留原始画质与动图帧。"""
+        uid = uuid.uuid4().hex[:8]
+        loop = asyncio.get_event_loop()
+        try:
+            async with MediaResolver(image_ref, media_type="image").as_path() as source:
+                src = Path(source.path)
+                suffix = src.suffix or (".gif" if _is_gif(str(src)) else ".png")
+                name = f"{stem}_{uid}{suffix}"
+                out_path = os.path.join(TMP_DIR, f"pt_file_{os.getpid()}_{uid}{suffix}")
+                await loop.run_in_executor(None, shutil.copyfile, str(src), out_path)
+        except Exception as e:
+            logger.error(f"[pic_toolbox] 提取失败: {e}")
+            yield event.plain_result("图片获取失败，请稍后重试。")
+            return
+
+        # 文件上传耗时比图片长，留 60s 再清理；同样必须在 yield 之前调度
+        _schedule_cleanup(out_path, delay=60)
+        # NapCat 的文件消息段必须同时带 file 和 url(file://)，只给 file 会报「文件消息缺少参数」
+        yield event.chain_result([
+            Comp.File(name=name, file=out_path, url=Path(out_path).as_uri()),
+        ])
 
     @staticmethod
     def _cleanup_stale_tempfiles():
