@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/version-v1.3.1-blue" alt="Version">
   <img src="https://img.shields.io/badge/Python-3.8%2B-blue" alt="Python">
   <img src="https://img.shields.io/badge/AstrBot-%E6%8F%92%E4%BB%B6%E6%A1%86%E6%9E%B6-brightgreen" alt="AstrBot">
-  <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
+  <img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License">
 </p>
 
 ---
@@ -232,7 +232,9 @@ astrbot_plugin_pic_toolbox/
 
 ## 📝 许可证
 
-[MIT License](LICENSE)
+本项目使用 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0）。
+
+> 与 GPL-3.0 相比，AGPL-3.0 额外要求：若将本项目作为网络服务提供给他人使用，也必须向使用者提供完整的对应源码。二次修改 / 分发请保留同样的 AGPL-3.0 授权。
 
 ---
 
