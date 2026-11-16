@@ -17,7 +17,7 @@ from pathlib import Path
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from astrbot.core.utils.media_utils import MediaResolver
 
-from .meme import gif_speed, invert, flip, petpet, mirror, shoot, do, lash, behead, rotate
+from .meme import gif_speed, invert, flip, petpet, mirror, shoot, do, lash, behead, rotate, grid
 
 QQ_AVATAR_URL = "http://q1.qlogo.cn/g?b=qq&nk={qq}&s=640"
 TMP_DIR = Path(get_astrbot_data_path()) / "plugin_data" / "pic_toolbox"
@@ -233,6 +233,38 @@ class PicToolboxPlugin(Star):
                 return
             event.stop_event()
             async for r in self._download_and_process(event, image_ref, mirror.mirror_bottom, "下对称"):
+                yield r
+            return
+
+        # ── 四宫格 ───────────────────────────
+        if cmd_text == "四宫格":
+            if not self._match_mode and not actual_cmd.startswith("/"):
+                return
+            image_ref = None
+            if at_qq and self._enable_at_avatar:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
+                return
+            event.stop_event()
+            async for r in self._download_and_process(event, image_ref, grid.grid_2x2, "四宫格"):
+                yield r
+            return
+
+        # ── 九宫格 ───────────────────────────
+        if cmd_text == "九宫格":
+            if not self._match_mode and not actual_cmd.startswith("/"):
+                return
+            image_ref = None
+            if at_qq and self._enable_at_avatar:
+                image_ref = QQ_AVATAR_URL.format(qq=at_qq)
+            if not image_ref:
+                image_ref = self._extract_image_ref(event)
+            if not image_ref:
+                return
+            event.stop_event()
+            async for r in self._download_and_process(event, image_ref, grid.grid_3x3, "九宫格"):
                 yield r
             return
 

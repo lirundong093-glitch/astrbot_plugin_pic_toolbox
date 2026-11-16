@@ -51,7 +51,8 @@ def generate_do(
     commander = Image.open(commander_path).convert("RGBA")
     commander = commander.resize(_SELF_SIZE, Image.LANCZOS)
     commander = _make_circle(commander)
-    commander = commander.rotate(_SELF_ROTATE, expand=False, resample=Image.BICUBIC)
+    # 原 Go/Skia 实现顺时针为正，PIL 逆时针为正，方向相反需取反
+    commander = commander.rotate(-_SELF_ROTATE, expand=False, resample=Image.BICUBIC)
 
     # 加载并处理左球（被 @ 人）
     target = Image.open(target_path).convert("RGBA")

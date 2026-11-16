@@ -58,6 +58,7 @@
     │  ├─ invert.py     ← 反色                         │
     │  ├─ flip.py       ← 水平 / 垂直翻转              │
     │  ├─ rotate.py     ← 顺时针 / 逆时针旋转           │
+    │  ├─ grid.py       ← 四宫格 / 九宫格平铺           │
     │  ├─ mirror.py     ← 四方向对称                    │
     │  ├─ gif_speed.py  ← GIF 调速                     │
     │  ├─ petpet.py     ← 摸头杀生成器                  │
@@ -190,6 +191,7 @@ def processor(input_path: str, output_path: str) -> str:
 | `invert` | `invert_image` | `(input, output) -> str` |
 | `flip` | `flip_horizontal` / `flip_vertical` | `(input, output) -> str` |
 | `rotate` | `rotate_clockwise` / `rotate_counterclockwise` | `(input, output) -> str` |
+| `grid` | `grid_2x2` / `grid_3x3` | `(input, output) -> str` |
 | `mirror` | `mirror_left/right/top/bottom` | `(input, output) -> str` |
 | `gif_speed` | `adjust_gif_speed` | `(input, output, speed) -> (str, float, str|None)` |
 | `petpet` | `generate_petpet` | `(input, output) -> str` |
