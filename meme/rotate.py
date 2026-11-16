@@ -31,5 +31,6 @@ def _rotate_gif(input_path: str, output_path: str, method) -> str:
 
     save_rgba_gif(rotated_frames, durations, output_path, loop=gif.info.get("loop", 0),
                   source_palette=src_palette,
-                  source_trans_idx=src_trans)
+                  source_trans_idx=src_trans,
+                  optimize=True)
     return output_path

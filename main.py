@@ -248,7 +248,8 @@ class PicToolboxPlugin(Star):
             if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_ref, grid.grid_2x2, "四宫格"):
+            async for r in self._download_and_process(event, image_ref, grid.grid_2x2, "四宫格",
+                                                      suffix_fn=grid.out_suffix):
                 yield r
             return
 
@@ -264,7 +265,8 @@ class PicToolboxPlugin(Star):
             if not image_ref:
                 return
             event.stop_event()
-            async for r in self._download_and_process(event, image_ref, grid.grid_3x3, "九宫格"):
+            async for r in self._download_and_process(event, image_ref, grid.grid_3x3, "九宫格",
+                                                      suffix_fn=grid.out_suffix):
                 yield r
             return
 
@@ -415,7 +417,7 @@ class PicToolboxPlugin(Star):
 
     async def _download_and_process(self, event: AstrMessageEvent,
                                      image_ref: str, processor, label: str,
-                                     get_prefix=None):
+                                     get_prefix=None, suffix_fn=None):
         uid = uuid.uuid4().hex[:8]  # 每次请求唯一标识，避免并发冲突
         loop = asyncio.get_event_loop()
         # 交给核心 MediaResolver 统一解析：http(s)/file:///base64/本地路径都支持。
@@ -423,7 +425,10 @@ class PicToolboxPlugin(Star):
         try:
             async with MediaResolver(image_ref, media_type="image").as_path() as source:
                 input_path = str(source.path)
-                ext = ".gif" if _is_gif(input_path) else ".png"
+                if suffix_fn:
+                    ext = suffix_fn(input_path)
+                else:
+                    ext = ".gif" if _is_gif(input_path) else ".png"
                 output_path = os.path.join(TMP_DIR, f"pt_out_{os.getpid()}_{uid}{ext}")
 
                 try:

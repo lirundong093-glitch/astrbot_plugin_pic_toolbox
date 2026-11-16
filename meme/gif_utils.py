@@ -158,7 +158,7 @@ def _write_gif_sub_blocks(f, data: bytes):
 
 def save_rgba_gif(frames: list, durations: list, output_path: str,
                   loop: int = 0, disposal: int = 2,
-                  source_palette=None, source_trans_idx=None):
+                  source_palette=None, source_trans_idx=None, optimize: bool = False):
     """保存 RGBA 帧列表为 GIF，正确保持透明背景。
 
     手工写入 GIF 二进制，确保：
@@ -170,6 +170,11 @@ def save_rgba_gif(frames: list, durations: list, output_path: str,
     适用于调速/翻转/对称等不改变像素颜色的操作。
     当未提供时（如反色操作），自动从第一帧量化生成新调色板。
 
+    手工写入的每帧都是全帧图像、没有帧间差量，体积会比原 GIF 大 2~4 倍。
+    optimize=True 时改走 PIL 的 optimize 保存（帧间优化 + 全局调色板量化），
+    体积可回到原图量级，代价是失去「零局部调色板」的强保证。只建议用于
+    不改颜色的操作（翻转 / 旋转 / 对称 / 宫格）。
+
     Args:
         frames: RGBA 帧列表
         durations: 每帧持续时间 (ms)
@@ -178,9 +183,15 @@ def save_rgba_gif(frames: list, durations: list, output_path: str,
         disposal: 处置方式 (默认 2=恢复背景)
         source_palette: 可选，原 GIF 调色板 (768 bytes)
         source_trans_idx: 可选，原 GIF 透明索引
+        optimize: 是否改用 PIL optimize 保存（体积优先）
     """
     if not frames:
         return
+
+    if optimize:
+        return _save_rgba_gif_optimized(
+            frames, durations, output_path, loop, disposal, source_palette, source_trans_idx
+        )
 
     first_rgba = frames[0].convert("RGBA")
     has_alpha = any(
@@ -278,3 +289,58 @@ def save_rgba_gif(frames: list, durations: list, output_path: str,
 
         # Trailer
         f.write(b"\x3B")
+
+
+def _save_rgba_gif_optimized(frames: list, durations: list, output_path: str,
+                             loop: int, disposal: int,
+                             source_palette=None, source_trans_idx=None):
+    """PIL optimize 保存路径：量化到统一调色板后交给 Pillow 做帧间优化。
+
+    透明像素统一打回原透明索引；抖色关闭（FLOYDSTEINBERG 会引入高频噪点，
+    实测同一段 GIF 体积 1.6MB → 4.1MB）。
+    """
+    palette = list(source_palette or [])[:768]
+    if len(palette) < 768:
+        palette.extend([0] * (768 - len(palette)))
+    base = None
+    if any(palette):
+        base = Image.new("P", (1, 1))
+        base.putpalette(palette)
+
+    has_alpha = any(
+        (np.array(f.convert("RGBA").split()[-1], dtype=np.uint8) < 128).any()
+        for f in frames
+    )
+    trans_idx = source_trans_idx
+    if trans_idx is None and has_alpha:
+        trans_idx = 0
+
+    p_frames = []
+    for frame in frames:
+        rgba = frame.convert("RGBA")
+        if base is not None:
+            quantized = rgba.convert("RGB").quantize(palette=base, dither=Image.Dither.NONE)
+        else:
+            quantized = rgba.convert("RGB").quantize(colors=255, method=Image.Quantize.FASTOCTREE)
+
+        if trans_idx is not None and has_alpha:
+            # 量化会把透明像素变成不透明色，这里打回透明索引
+            arr = np.array(quantized, dtype=np.uint8)
+            alpha = np.array(rgba.split()[-1], dtype=np.uint8)
+            arr[alpha < 128] = trans_idx
+            quantized = Image.fromarray(arr, mode="P")
+            if base is not None:
+                quantized.putpalette(palette)
+        p_frames.append(quantized)
+
+    kwargs = dict(
+        save_all=True,
+        append_images=p_frames[1:],
+        duration=durations,
+        loop=loop,
+        optimize=True,
+        disposal=disposal,
+    )
+    if trans_idx is not None and has_alpha:
+        kwargs["transparency"] = trans_idx
+    p_frames[0].save(output_path, "GIF", **kwargs)

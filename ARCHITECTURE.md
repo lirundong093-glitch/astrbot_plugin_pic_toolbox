@@ -239,7 +239,7 @@ def unfold_frames(gif) -> (list[Image], list[int]):
 
 ### 5.3 保存（`save_rgba_gif`）
 
-手工写入 GIF 二进制流（非 Pillow 内置 `save`），确保：
+默认手工写入 GIF 二进制流（非 Pillow 内置 `save`），确保：
 
 1. **统一全局调色板**：所有帧共享同一个 256 色调色板
 2. **统一透明索引**：所有帧使用同一个 transparent index
@@ -266,6 +266,18 @@ def unfold_frames(gif) -> (list[Image], list[int]):
 | 翻转/旋转/对称 | 复用原 GIF 调色板 | 完美无损 | 左右翻转, 顺时针, 左对称 |
 | 反色 | 从第一帧自动量化 | 稍有偏差 | 反色 |
 | 调速 | 复用原 GIF 调色板 | 完美无损 | 调速 2.0 |
+
+#### 5.5 体积优化路径（`optimize=True`）
+
+手写的全帧 LZW 没有帧间差量，输出体积是原 GIF 的 2~4 倍。`save_rgba_gif(..., optimize=True)`
+改走 `_save_rgba_gif_optimized()`：先把每帧量化回原调色板（`Dither.NONE`，抖色会让体积翻倍），
+再把 P 帧列表交给 Pillow，用 `optimize=True` 做帧间差分与调色板优化。
+
+- 适用：翻转 / 旋转 / 对称 / 调速 / 宫格（不改变颜色）
+- 透明：`alpha < 128` 的像素统一打回原透明索引，保存时带 `transparency=idx`
+- 不适用：`反色`（改变颜色，需重新量化生成调色板），仍走手写路径
+- 注意：源 GIF 的 `getpalette()` / `transparency` 必须在 `unfold_frames()` **之前**取，
+  迭代后 `gif` 停在最后一帧，调色板可能已换成局部调色板
 
 ---
 
@@ -295,6 +307,13 @@ def unfold_frames(gif) -> (list[Image], list[int]):
 - 输入：单张头像
 - 触发条件：必须 `@用户`（无引用或直接图片回退）
 - 资源：`resource/behead_frames/`（21 帧）
+
+### 6.5 宫格 (`grid.py`)
+
+- 输入：单张图（静态 / GIF / `@用户` 头像）
+- 算法：整帧等比缩小到边长 1/n（四宫格 n=2、九宫格 n=3）后在 n×n 画布上平铺
+- 输出编码跟随源图格式：JPEG → JPEG q92、PNG → PNG optimize、GIF → GIF（`optimize=True`）
+- 输出后缀由 `grid.out_suffix()` 决定，`main.py` 通过 `_download_and_process(suffix_fn=...)` 传入
 
 ---
 

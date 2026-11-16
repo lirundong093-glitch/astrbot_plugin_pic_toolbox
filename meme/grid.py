@@ -1,13 +1,35 @@
 """宫格模块：等比缩小后平铺拼接（四宫格 2×2 / 九宫格 3×3）。
 
 缩放只按边长等比压缩（2×2 → 边长 1/2，面积 1/4；3×3 → 边长 1/3，面积 1/9），
-拼回后的画布尺寸与原图基本一致。静态图输出 PNG，GIF 逐帧处理后复用原调色板保存，
-保留帧时长、循环次数与透明通道。
+拼回后的画布尺寸与原图一致。
+
+输出编码跟随源图格式，避免体积无谓膨胀：
+- JPEG 源 → JPEG q92：拼图重复内容多但细节被重采样，存 PNG 会膨胀 2~3 倍
+- GIF 源  → 量化回原调色板后交给 PIL optimize 保存：带帧间优化，
+            体积约为手工全帧 LZW 写法的 1/3，帧时长、循环、透明索引均保留
+- 其余    → PNG optimize + compress_level 9，无透明像素时存 RGB
 """
 
 from PIL import Image
 
-from .gif_utils import is_gif, save_rgba_gif, unfold_frames
+from .gif_utils import save_rgba_gif, unfold_frames
+
+_JPEG_FORMATS = ("JPEG", "MPO")
+JPEG_QUALITY = 92
+
+
+def out_suffix(input_path: str) -> str:
+    """按源图真实格式决定输出后缀（不看文件扩展名）。"""
+    try:
+        with Image.open(input_path) as im:
+            fmt = im.format
+    except Exception:
+        fmt = None
+    if fmt == "GIF":
+        return ".gif"
+    if fmt in _JPEG_FORMATS:
+        return ".jpg"
+    return ".png"
 
 
 def _tile_frame(frame: Image.Image, n: int) -> Image.Image:
@@ -26,26 +48,49 @@ def _tile_frame(frame: Image.Image, n: int) -> Image.Image:
     return canvas
 
 
-def make_grid(input_path: str, output_path: str, n: int) -> str:
-    if is_gif(input_path):
-        gif = Image.open(input_path)
-        src_palette = gif.getpalette()
-        src_trans = gif.info.get("transparency")
-        frames, durations = unfold_frames(gif)
-        out_frames = [_tile_frame(frame, n) for frame in frames]
+def _has_alpha(frame: Image.Image) -> bool:
+    if frame.mode not in ("RGBA", "LA", "P"):
+        return False
+    if frame.mode == "P" and "transparency" not in frame.info:
+        return False
+    return frame.convert("RGBA").split()[-1].getextrema()[0] < 255
 
+
+def _flatten_white(frame: Image.Image) -> Image.Image:
+    """JPEG 没有 alpha 通道，透明区域铺白底。"""
+    rgba = frame.convert("RGBA")
+    bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+    bg.alpha_composite(rgba)
+    return bg.convert("RGB")
+
+
+def make_grid(input_path: str, output_path: str, n: int) -> str:
+    suffix = out_suffix(input_path)
+
+    if suffix == ".gif":
+        gif = Image.open(input_path)
+        # 先取调色板 / 透明索引 / 循环，再展开帧（迭代后 gif 停在最后一帧）
+        palette = list(gif.getpalette() or [])[:768]
+        trans_idx = gif.info.get("transparency")
+        frames, durations = unfold_frames(gif)
         save_rgba_gif(
-            out_frames,
+            [_tile_frame(f, n) for f in frames],
             durations,
             output_path,
             loop=gif.info.get("loop", 0),
-            source_palette=src_palette,
-            source_trans_idx=src_trans,
+            source_palette=palette,
+            source_trans_idx=trans_idx,
+            optimize=True,
         )
         return output_path
 
-    img = Image.open(input_path).convert("RGBA")
-    _tile_frame(img, n).save(output_path, "PNG")
+    img = Image.open(input_path)
+    tiled = _tile_frame(img, n)
+    if suffix == ".jpg":
+        _flatten_white(tiled).save(output_path, "JPEG", quality=JPEG_QUALITY, optimize=True)
+    else:
+        out = tiled if _has_alpha(img) else tiled.convert("RGB")
+        out.save(output_path, "PNG", optimize=True, compress_level=9)
     return output_path
 
 

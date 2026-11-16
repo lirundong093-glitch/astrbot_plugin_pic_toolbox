@@ -53,7 +53,8 @@ def adjust_gif_speed(
         new_durs = [max(_GIF_MIN_DURATION_MS, min(65535, int(d / speed))) for d in durations]
         save_rgba_gif(frames, new_durs, output_path, loop=gif.info.get("loop", 0),
                       source_palette=src_palette,
-                      source_trans_idx=src_trans)
+                      source_trans_idx=src_trans,
+                      optimize=True)
         return output_path, speed, None
 
     # ── 情况 2：不允许丢帧 → 回退到不超过 50 FPS 的最高倍率 ──
@@ -69,7 +70,8 @@ def adjust_gif_speed(
         new_durs = [max(_GIF_MIN_DURATION_MS, min(65535, int(d / max_multiplier))) for d in durations]
         save_rgba_gif(frames, new_durs, output_path, loop=gif.info.get("loop", 0),
                       source_palette=src_palette,
-                      source_trans_idx=src_trans)
+                      source_trans_idx=src_trans,
+                      optimize=True)
 
         warning = (
             f"⚠️ GIF 调速提醒：原 GIF {original_avg_fps:.1f} FPS，"
@@ -96,7 +98,8 @@ def adjust_gif_speed(
     new_durs = kept_durations
     save_rgba_gif(kept_frames, new_durs, output_path, loop=gif.info.get("loop", 0),
                   source_palette=src_palette,
-                  source_trans_idx=src_trans)
+                  source_trans_idx=src_trans,
+                  optimize=True)
 
     # 计算实际达到的倍率
     actual_total = sum(new_durs)
