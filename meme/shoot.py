@@ -113,12 +113,14 @@ def _resize_cover(img: Image.Image, target: tuple[int, int], focal=None):
 
 
 def generate_shoot(input_path: str, output_path: str) -> str:
-    avatar = Image.open(input_path).convert("RGBA")
+    with Image.open(input_path) as raw_avatar:
+        avatar = raw_avatar.convert("RGBA")
     focal = _detect_face_focal(avatar)
     frames = []
 
     for i in range(_FRAME_COUNT):
-        overlay = Image.open(os.path.join(_FRAMES_DIR, f"{i:02d}.png")).convert("RGBA")
+        with Image.open(os.path.join(_FRAMES_DIR, f"{i:02d}.png")) as raw_overlay:
+            overlay = raw_overlay.convert("RGBA")
         base = _resize_cover(avatar, overlay.size, focal)
         base.paste(overlay, (0, 0), overlay)
         frames.append(base)

@@ -19,7 +19,8 @@ _LOCS = [
 
 
 def generate_behead(input_path: str, output_path: str, fps: int = 20) -> str:
-    avatar = Image.open(input_path).convert("RGBA")
+    with Image.open(input_path) as raw_avatar:
+        avatar = raw_avatar.convert("RGBA")
     w, h = avatar.size
     side = min(w, h)
     avatar = avatar.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
@@ -29,7 +30,8 @@ def generate_behead(input_path: str, output_path: str, fps: int = 20) -> str:
     frames = []
 
     for i in range(_FRAME_COUNT):
-        overlay = Image.open(os.path.join(_FRAMES_DIR, f"{i:02d}.png")).convert("RGBA")
+        with Image.open(os.path.join(_FRAMES_DIR, f"{i:02d}.png")) as raw_overlay:
+            overlay = raw_overlay.convert("RGBA")
         canvas = Image.new("RGBA", overlay.size, (255, 255, 255, 255))
         x, y, angle = _LOCS[i]
         # Rust rotate 始终 expand；PIL 逆时针为正、Skia 顺时针为正，方向相反需取反

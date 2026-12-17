@@ -37,12 +37,21 @@ def _get_background_rgba(gif: Image.Image):
 
 
 def unfold_frames(gif: Image.Image):
-    """展开 GIF 增量帧为完整帧列表。
+    """展开动图帧为完整 RGBA 帧列表。
 
-    逐帧复合到累积画布，尽量尊重 disposal=0/1/2/3。
+    - 非 GIF 动图（如动图 WebP / APNG）：Pillow 迭代输出本身即为已合成完整帧，
+      直接逐帧转换拷贝，避免误按 GIF disposal=0 叠绘产生残影拖尾。
+    - GIF 动图：逐帧复合到累积画布，尽量尊重 disposal=0/1/2/3。
     返回 (frames: list[Image], durations: list[int])，其中 frames 内全为独立 RGBA 完整帧。
     """
     frames, durations = [], []
+    fmt = (getattr(gif, "format", None) or "").upper()
+    if fmt and fmt != "GIF":
+        for frame in ImageSequence.Iterator(gif):
+            frames.append(frame.convert("RGBA").copy())
+            durations.append(frame.info.get("duration", gif.info.get("duration", 100)))
+        return frames, durations
+
     canvas_size = gif.size
     bg = Image.new("RGBA", canvas_size, _get_background_rgba(gif))
 
@@ -313,15 +322,17 @@ def _save_rgba_gif_optimized(frames: list, durations: list, output_path: str,
     )
     trans_idx = source_trans_idx
     if trans_idx is None and has_alpha:
-        trans_idx = 0
+        trans_idx = 255 if base is None else 0
 
     p_frames = []
     for frame in frames:
         rgba = frame.convert("RGBA")
         if base is not None:
             quantized = rgba.convert("RGB").quantize(palette=base, dither=Image.Dither.NONE)
+            frame_palette = palette
         else:
             quantized = rgba.convert("RGB").quantize(colors=255, method=Image.Quantize.FASTOCTREE)
+            frame_palette = quantized.getpalette()
 
         if trans_idx is not None and has_alpha:
             # 量化会把透明像素变成不透明色，这里打回透明索引
@@ -329,8 +340,8 @@ def _save_rgba_gif_optimized(frames: list, durations: list, output_path: str,
             alpha = np.array(rgba.split()[-1], dtype=np.uint8)
             arr[alpha < 128] = trans_idx
             quantized = Image.fromarray(arr, mode="P")
-            if base is not None:
-                quantized.putpalette(palette)
+            if frame_palette:
+                quantized.putpalette(frame_palette)
         p_frames.append(quantized)
 
     kwargs = dict(

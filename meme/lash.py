@@ -53,11 +53,13 @@ def generate_lash(
     output_path    — 输出 GIF 路径
     fps            — 帧率，默认 20
     """
-    commander = Image.open(commander_path).convert("RGBA")
+    with Image.open(commander_path) as raw_commander:
+        commander = raw_commander.convert("RGBA")
     commander = commander.resize(_SELF_SIZE, Image.LANCZOS)
     commander = _make_circle(commander)
 
-    target = Image.open(target_path).convert("RGBA")
+    with Image.open(target_path) as raw_target:
+        target = raw_target.convert("RGBA")
     target = target.resize(_USER_SIZE, Image.LANCZOS)
     target = _make_circle(target)
     # rotate_crop: 中心旋转后裁剪回原尺寸（匹配 Rust rotate_crop 行为）
@@ -70,7 +72,8 @@ def generate_lash(
     frames = []
 
     for i in range(_FRAME_COUNT):
-        overlay = Image.open(os.path.join(_FRAMES_DIR, f"{i}.png")).convert("RGBA")
+        with Image.open(os.path.join(_FRAMES_DIR, f"{i}.png")) as raw_overlay:
+            overlay = raw_overlay.convert("RGBA")
         canvas = Image.new("RGBA", overlay.size, (0, 0, 0, 0))
         canvas.paste(overlay, (0, 0), overlay)
 

@@ -27,7 +27,8 @@ SPRITE_Y = 20
 
 def _load_hand():
     """加载手部精灵图（560×112，5 帧横排）"""
-    hand = Image.open(_HAND_PATH).convert("RGBA")
+    with Image.open(_HAND_PATH) as raw_hand:
+        hand = raw_hand.convert("RGBA")
     if hand.size != (560, 112):
         raise RuntimeError(f"精灵图尺寸异常: {hand.size}，期望 560×112")
     return hand
@@ -49,7 +50,8 @@ def generate_petpet(input_path: str, output_path: str) -> str:
     output_path — 输出 GIF 路径
     """
     hand = _load_hand()
-    avatar = Image.open(input_path).convert("RGBA")
+    with Image.open(input_path) as raw_avatar:
+        avatar = raw_avatar.convert("RGBA")
 
     # 取短边为直径，中心裁剪后转为圆形
     w, h = avatar.size

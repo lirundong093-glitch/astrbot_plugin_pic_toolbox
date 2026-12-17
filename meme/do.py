@@ -48,14 +48,16 @@ def generate_do(
     fps            — 帧率，默认 20
     """
     # 加载并处理右球（指令者）
-    commander = Image.open(commander_path).convert("RGBA")
+    with Image.open(commander_path) as raw_commander:
+        commander = raw_commander.convert("RGBA")
     commander = commander.resize(_SELF_SIZE, Image.LANCZOS)
     commander = _make_circle(commander)
     # 原 Go/Skia 实现顺时针为正，PIL 逆时针为正，方向相反需取反
     commander = commander.rotate(-_SELF_ROTATE, expand=False, resample=Image.BICUBIC)
 
     # 加载并处理左球（被 @ 人）
-    target = Image.open(target_path).convert("RGBA")
+    with Image.open(target_path) as raw_target:
+        target = raw_target.convert("RGBA")
     target = target.resize(_USER_SIZE, Image.LANCZOS)
     target = _make_circle(target)
     target = target.rotate(_USER_ROTATE, expand=False, resample=Image.BICUBIC)
@@ -64,7 +66,8 @@ def generate_do(
     frames = []
 
     for i in range(_FRAME_COUNT):
-        overlay = Image.open(os.path.join(_FRAMES_DIR, f"{i}.png")).convert("RGBA")
+        with Image.open(os.path.join(_FRAMES_DIR, f"{i}.png")) as raw_overlay:
+            overlay = raw_overlay.convert("RGBA")
         canvas = Image.new("RGBA", overlay.size, (0, 0, 0, 0))
 
         # 先贴背景帧
