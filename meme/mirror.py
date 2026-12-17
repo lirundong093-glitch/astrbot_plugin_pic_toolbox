@@ -35,13 +35,14 @@ def _mirror_static(img: Image.Image, keep: str) -> Image.Image:
 
 
 def _mirror_gif(input_path: str, output_path: str, keep: str) -> str:
-    gif = Image.open(input_path)
-    src_palette = gif.getpalette()
-    src_trans = gif.info.get("transparency")
-    frames, durations = unfold_frames(gif)
+    with Image.open(input_path) as gif:
+        src_palette = gif.getpalette()
+        src_trans = gif.info.get("transparency")
+        src_loop = gif.info.get("loop", 0)
+        frames, durations = unfold_frames(gif)
     mirrored = [_mirror_static(f, keep) for f in frames]
 
-    save_rgba_gif(mirrored, durations, output_path, loop=gif.info.get("loop", 0),
+    save_rgba_gif(mirrored, durations, output_path, loop=src_loop,
                   source_palette=src_palette,
                   source_trans_idx=src_trans,
                   optimize=True)
@@ -52,7 +53,8 @@ def mirror_left(input_path: str, output_path: str) -> str:
     """左半边对称到右边"""
     if is_gif(input_path):
         return _mirror_gif(input_path, output_path, "left")
-    img = Image.open(input_path).convert("RGBA")
+    with Image.open(input_path) as raw:
+        img = raw.convert("RGBA")
     _mirror_static(img, "left").save(output_path, "PNG")
     return output_path
 
@@ -61,7 +63,8 @@ def mirror_right(input_path: str, output_path: str) -> str:
     """右半边对称到左边"""
     if is_gif(input_path):
         return _mirror_gif(input_path, output_path, "right")
-    img = Image.open(input_path).convert("RGBA")
+    with Image.open(input_path) as raw:
+        img = raw.convert("RGBA")
     _mirror_static(img, "right").save(output_path, "PNG")
     return output_path
 
@@ -70,7 +73,8 @@ def mirror_top(input_path: str, output_path: str) -> str:
     """上半边对称到下边"""
     if is_gif(input_path):
         return _mirror_gif(input_path, output_path, "top")
-    img = Image.open(input_path).convert("RGBA")
+    with Image.open(input_path) as raw:
+        img = raw.convert("RGBA")
     _mirror_static(img, "top").save(output_path, "PNG")
     return output_path
 
@@ -79,6 +83,7 @@ def mirror_bottom(input_path: str, output_path: str) -> str:
     """下半边对称到上边"""
     if is_gif(input_path):
         return _mirror_gif(input_path, output_path, "bottom")
-    img = Image.open(input_path).convert("RGBA")
+    with Image.open(input_path) as raw:
+        img = raw.convert("RGBA")
     _mirror_static(img, "bottom").save(output_path, "PNG")
     return output_path

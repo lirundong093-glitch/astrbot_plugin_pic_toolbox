@@ -19,13 +19,15 @@ JPEG_QUALITY = 92
 
 
 def out_suffix(input_path: str) -> str:
-    """按源图真实格式决定输出后缀（不看文件扩展名）。"""
+    """按源图真实格式决定输出后缀（不看文件扩展名），动图（含动图 WebP）统一输出 GIF。"""
     try:
         with Image.open(input_path) as im:
             fmt = im.format
+            is_anim = bool(getattr(im, "is_animated", False))
     except Exception:
         fmt = None
-    if fmt == "GIF":
+        is_anim = False
+    if fmt == "GIF" or is_anim:
         return ".gif"
     if fmt in _JPEG_FORMATS:
         return ".jpg"
@@ -68,28 +70,30 @@ def make_grid(input_path: str, output_path: str, n: int) -> str:
     suffix = out_suffix(input_path)
 
     if suffix == ".gif":
-        gif = Image.open(input_path)
-        # 先取调色板 / 透明索引 / 循环，再展开帧（迭代后 gif 停在最后一帧）
-        palette = list(gif.getpalette() or [])[:768]
-        trans_idx = gif.info.get("transparency")
-        frames, durations = unfold_frames(gif)
+        with Image.open(input_path) as gif:
+            # 先取调色板 / 透明索引 / 循环，再展开帧（迭代后 gif 停在最后一帧）
+            palette = list(gif.getpalette() or [])[:768]
+            trans_idx = gif.info.get("transparency")
+            src_loop = gif.info.get("loop", 0)
+            frames, durations = unfold_frames(gif)
         save_rgba_gif(
             [_tile_frame(f, n) for f in frames],
             durations,
             output_path,
-            loop=gif.info.get("loop", 0),
-            source_palette=palette,
+            loop=src_loop,
+            source_palette=palette or None,
             source_trans_idx=trans_idx,
             optimize=True,
         )
         return output_path
 
-    img = Image.open(input_path)
-    tiled = _tile_frame(img, n)
+    with Image.open(input_path) as img:
+        tiled = _tile_frame(img, n)
+        has_alpha = _has_alpha(img)
     if suffix == ".jpg":
         _flatten_white(tiled).save(output_path, "JPEG", quality=JPEG_QUALITY, optimize=True)
     else:
-        out = tiled if _has_alpha(img) else tiled.convert("RGB")
+        out = tiled if has_alpha else tiled.convert("RGB")
         out.save(output_path, "PNG", optimize=True, compress_level=9)
     return output_path
 

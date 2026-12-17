@@ -6,6 +6,8 @@ import re
 import shutil
 import time
 import uuid
+from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
 from PIL import Image
 
 import astrbot.api.message_components as Comp
@@ -39,7 +41,7 @@ def _schedule_cleanup(path: str, delay: float = 10.0) -> None:
         await asyncio.sleep(delay)
         if _remove(path):
             logger.debug(f"[pic_toolbox] 清理临时文件: {os.path.basename(path)}")
-    asyncio.ensure_future(_cleanup())
+    asyncio.create_task(_cleanup())
 
 
 def _is_gif(path: str) -> bool:
@@ -48,6 +50,18 @@ def _is_gif(path: str) -> bool:
             return getattr(im, "is_animated", False)
     except Exception:
         return path.lower().endswith(".gif")
+
+
+def _file_uri_to_path(uri: str) -> str:
+    """将 file:// URI 转为本地路径，兼容标准三斜杠与双斜杠 Windows 盘符（file://C:/...）。"""
+    parsed = urlparse(uri)
+    netloc = unquote(parsed.netloc or "")
+    path = unquote(parsed.path or "")
+    if netloc and netloc.lower() != "localhost":
+        if re.fullmatch(r"[A-Za-z]:", netloc):
+            return url2pathname(f"/{netloc}{path}")
+        return url2pathname(f"//{netloc}{path}")
+    return url2pathname(path)
 
 
 # ── 插件主体 ─────────────────────────────────────
@@ -64,22 +78,54 @@ class PicToolboxPlugin(Star):
         self._cleanup_stale_tempfiles()
 
     # ── 参照 pic_mirror 的指令解析 ─────────────
+    @staticmethod
+    def _extract_command_text(event: AstrMessageEvent) -> str:
+        """从事件文本中剥离前导/尾随 @ 提及，保留纯指令与参数。"""
+        actual_cmd = (getattr(event, "message_str", None) or "").strip()
+        if not actual_cmd:
+            return ""
+
+        # 若消息段中存在带昵称的 Comp.At（含空格昵称如 "@My Bot"），先精确剥离这些 @昵称 token
+        get_messages = getattr(event, "get_messages", None)
+        if callable(get_messages):
+            at_names: list[str] = []
+            for comp in get_messages():
+                if isinstance(comp, Comp.At):
+                    name = getattr(comp, "name", None)
+                    if isinstance(name, str) and name.strip():
+                        at_names.append(name.strip())
+            for name in sorted(set(at_names), key=len, reverse=True):
+                mention = f"@{name}"
+                pattern = r"(?:^|\s+)" + re.escape(mention) + r"(?=\s|$)"
+                actual_cmd = re.sub(pattern, " ", actual_cmd).strip()
+
+        # 先剥离所有前导 @xxx 提及（兼容 "@bot /调速 0.5 @someone"、"@bot /反色 @target"）
+        while actual_cmd.startswith("@"):
+            parts = actual_cmd.split(None, 1)
+            if len(parts) < 2:
+                return ""
+            actual_cmd = parts[1].strip()
+
+        # 再剥离尾随 " @target"（严格按 " @" 切分，避免误切首个 "@"）
+        if " @" in actual_cmd:
+            actual_cmd = actual_cmd.split(" @", 1)[0].strip()
+
+        return actual_cmd
+
+    @staticmethod
+    def _has_slash_prefix(event: AstrMessageEvent, actual_cmd: str) -> bool:
+        """判断指令是否带有显式 / 前缀（兼容宿主 wake_prefix=["/"] 提前剥离前导 /）。"""
+        if actual_cmd.startswith("/"):
+            return True
+        get_extra = getattr(event, "get_extra", None)
+        return callable(get_extra) and get_extra("_consumed_wake_prefix") == "/"
+
     @filter.event_message_type(EventMessageType.ALL)
     async def handle_all_commands(self, event: AstrMessageEvent):
         """手动解析 @用户 指令 或 指令 @用户，避免 / 前缀和 @ 标记冲突。"""
-        msg = event.message_str.strip()
-
-        # 解析指令和 @ 目标（参照 pic_mirror 两阶段解析）
-        actual_cmd = msg
+        actual_cmd = self._extract_command_text(event)
         at_qq = self._extract_at_qq(event)
-
-        if " @" in msg:
-            parts = msg.split("@", 1)
-            actual_cmd = parts[0].strip()
-        elif msg.startswith("@"):
-            parts = msg.split(None, 2)
-            if len(parts) >= 2:
-                actual_cmd = parts[1].strip()
+        has_slash = self._has_slash_prefix(event, actual_cmd)
 
         # 去掉可能的前导 /
         cmd_text = actual_cmd.lstrip("/").strip()
@@ -106,7 +152,7 @@ class PicToolboxPlugin(Star):
 
         # ── 左右翻转 ─────────────────────────
         if cmd_text == "左右翻转":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
 
             image_ref = None
@@ -123,7 +169,7 @@ class PicToolboxPlugin(Star):
 
         # ── 上下翻转 ─────────────────────────
         if cmd_text == "上下翻转":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
 
             image_ref = None
@@ -140,7 +186,7 @@ class PicToolboxPlugin(Star):
 
         # ── 顺时针 ─────────────────────────
         if cmd_text == "顺时针":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
 
             image_ref = None
@@ -157,7 +203,7 @@ class PicToolboxPlugin(Star):
 
         # ── 逆时针 ─────────────────────────
         if cmd_text == "逆时针":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
 
             image_ref = None
@@ -174,7 +220,7 @@ class PicToolboxPlugin(Star):
 
         # ── 左对称 ───────────────────────────
         if cmd_text == "左对称":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
             image_ref = None
             if at_qq and self._enable_at_avatar:
@@ -190,7 +236,7 @@ class PicToolboxPlugin(Star):
 
         # ── 右对称 ───────────────────────────
         if cmd_text == "右对称":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
             image_ref = None
             if at_qq and self._enable_at_avatar:
@@ -206,7 +252,7 @@ class PicToolboxPlugin(Star):
 
         # ── 上对称 ───────────────────────────
         if cmd_text == "上对称":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
             image_ref = None
             if at_qq and self._enable_at_avatar:
@@ -222,7 +268,7 @@ class PicToolboxPlugin(Star):
 
         # ── 下对称 ───────────────────────────
         if cmd_text == "下对称":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
             image_ref = None
             if at_qq and self._enable_at_avatar:
@@ -238,7 +284,7 @@ class PicToolboxPlugin(Star):
 
         # ── 四宫格 ───────────────────────────
         if cmd_text == "四宫格":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
             image_ref = None
             if at_qq and self._enable_at_avatar:
@@ -255,7 +301,7 @@ class PicToolboxPlugin(Star):
 
         # ── 九宫格 ───────────────────────────
         if cmd_text == "九宫格":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
             image_ref = None
             if at_qq and self._enable_at_avatar:
@@ -272,7 +318,7 @@ class PicToolboxPlugin(Star):
 
         # ── 摸头 ────────────────────────────
         if cmd_text == "摸头":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
 
             image_ref = None
@@ -289,7 +335,7 @@ class PicToolboxPlugin(Star):
 
         # ── 发射 ────────────────────────────
         if cmd_text == "发射":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
             image_ref = None
             if at_qq and self._enable_at_avatar:
@@ -305,9 +351,10 @@ class PicToolboxPlugin(Star):
 
         # ── 操你（双头像）─────────────────────
         if cmd_text == "操你":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
             if not at_qq:
+                event.stop_event()
                 yield event.plain_result("请 @ 一个目标！")
                 return
             event.stop_event()
@@ -317,9 +364,10 @@ class PicToolboxPlugin(Star):
 
         # ── 抽你（双头像）─────────────────────
         if cmd_text == "抽你":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
             if not at_qq:
+                event.stop_event()
                 yield event.plain_result("请 @ 一个目标！")
                 return
             event.stop_event()
@@ -329,7 +377,7 @@ class PicToolboxPlugin(Star):
 
         # ── 杀（单头像）─────────────────────
         if cmd_text == "杀":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
             if not at_qq or not self._enable_at_avatar:
                 return
@@ -341,7 +389,7 @@ class PicToolboxPlugin(Star):
 
         # ── 提取（原图 / 头像 / GIF 以文件发送）──
         if cmd_text == "提取":
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
 
             image_ref = None
@@ -359,17 +407,20 @@ class PicToolboxPlugin(Star):
             return
 
         # ── 调速（需精准匹配模式 或 显式 /）──
-        # 用 cmd_text（已剥掉前导 /），否则 "/调速 0.5" 永远匹配不到
-        speed_match = re.match(r"^调速\s+([\d.]+)$", cmd_text)
+        # 显式 / 触发时放宽参数匹配以拦截 /调速 -1 / abc / 0.5 2 等非法输入，防止穿透到 LLM；
+        # 非斜杠精准匹配模式仅匹配数值形态参数，避免误拦日常对话。
+        speed_pattern = r"^调速\s+(.+)$" if has_slash else r"^调速\s+([+-]?[\d.]+)$"
+        speed_match = re.match(speed_pattern, cmd_text)
         if speed_match:
-            if not self._match_mode and not actual_cmd.startswith("/"):
+            if not self._match_mode and not has_slash:
                 return
             image_ref = self._extract_image_ref(event)
             if not image_ref:
                 return
             try:
-                speed = gif_speed.parse_speed(speed_match.group(1))
+                speed = gif_speed.parse_speed(speed_match.group(1).strip())
             except ValueError as e:
+                event.stop_event()
                 yield event.plain_result(str(e))
                 return
             event.stop_event()
@@ -389,28 +440,61 @@ class PicToolboxPlugin(Star):
     # ── 从组件提取 ────────────────────────────
     @staticmethod
     def _extract_at_qq(event: AstrMessageEvent) -> str | None:
+        get_self_id = getattr(event, "get_self_id", None)
+        raw_self_id = get_self_id() if callable(get_self_id) else None
+        self_id = str(raw_self_id) if raw_self_id else None
+        fallback_self: str | None = None
         for comp in event.get_messages():
             if isinstance(comp, Comp.At):
                 for attr in ("qq", "target", "user_id", "id"):
                     qq = getattr(comp, attr, None)
                     if qq:
-                        return str(qq)
-        return None
+                        qq_str = str(qq)
+                        if self_id and qq_str == self_id:
+                            if fallback_self is None:
+                                fallback_self = qq_str
+                        else:
+                            return qq_str
+                        break
+        return fallback_self
 
     @staticmethod
-    def _extract_image_ref(event: AstrMessageEvent) -> str | None:
+    def _pick_image_ref(comp: object) -> str | None:
+        """从 Image 组件提取可用媒体引用：优先已落盘的 AstrBot 4.30 本地临时路径，再回退 url/file/path。"""
+        raw_file = getattr(comp, "file", None)
+        raw_path = getattr(comp, "path", None)
+        raw_url = getattr(comp, "url", None)
+
+        # AstrBot 4.29+/4.30 预处理可能将消息图片落盘到临时路径（file 或 path），
+        # 优先使用真实存在的本地文件，避免远端 QQ CDN URL 过期导致下载失败。
+        for cand in (raw_path, raw_file, raw_url):
+            if isinstance(cand, str):
+                text = cand.strip()
+                if not text or text.startswith(("http://", "https://", "base64://", "data:")):
+                    continue
+                probe = _file_uri_to_path(text) if text.startswith("file://") else text
+                if os.path.isfile(probe):
+                    return probe
+
+        for cand in (raw_url, raw_file, raw_path):
+            if isinstance(cand, str) and cand.strip():
+                return cand.strip()
+        return None
+
+    @classmethod
+    def _extract_image_ref(cls, event: AstrMessageEvent) -> str | None:
         """取引用图或当前消息的图片引用，可能是 http 链接、file:// 或本地路径。"""
         for comp in event.get_messages():
             if isinstance(comp, Comp.Reply):
                 chain = getattr(comp, "chain", None) or []
                 for rc in chain:
                     if isinstance(rc, Comp.Image):
-                        ref = getattr(rc, "url", None) or getattr(rc, "file", None)
+                        ref = cls._pick_image_ref(rc)
                         if ref:
                             return ref
         for comp in event.get_messages():
             if isinstance(comp, Comp.Image):
-                ref = getattr(comp, "url", None) or getattr(comp, "file", None)
+                ref = cls._pick_image_ref(comp)
                 if ref:
                     return ref
         return None
@@ -419,7 +503,8 @@ class PicToolboxPlugin(Star):
                                      image_ref: str, processor, label: str,
                                      get_prefix=None, suffix_fn=None):
         uid = uuid.uuid4().hex[:8]  # 每次请求唯一标识，避免并发冲突
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
+        output_path: str | None = None
         # 交给核心 MediaResolver 统一解析：http(s)/file:///base64/本地路径都支持。
         # 远程资源会落临时文件并由 as_path() 在退出时清理；本地路径原样使用，不复制。
         try:
@@ -439,6 +524,8 @@ class PicToolboxPlugin(Star):
                     yield event.plain_result(f"处理失败: {e}")
                     return
         except Exception as e:
+            if output_path:
+                _remove(output_path)
             logger.error(f"[pic_toolbox] {label} 获取图片失败: {e}")
             yield event.plain_result("图片下载失败，请稍后重试。")
             return
@@ -458,7 +545,7 @@ class PicToolboxPlugin(Star):
     async def _dual_avatar(self, event: AstrMessageEvent, at_qq: str, processor):
         """双头像处理：指令者 + 被 @ 者。"""
         sender_qq = event.get_sender_id()
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         uid = uuid.uuid4().hex[:8]
         o_path = os.path.join(TMP_DIR, f"pt_da_o_{os.getpid()}_{uid}.gif")
 
@@ -477,6 +564,7 @@ class PicToolboxPlugin(Star):
                     yield event.plain_result(f"失败: {e}")
                     return
         except Exception as e:
+            _remove(o_path)
             logger.error(f"[pic_toolbox] 头像获取失败: {e}")
             yield event.plain_result("下载失败")
             return
@@ -487,7 +575,8 @@ class PicToolboxPlugin(Star):
     async def _extract_as_file(self, event: AstrMessageEvent, image_ref: str, stem: str):
         """把头像 / 图片 / GIF 原样复制后以文件发送，不重新编码，保留原始画质与动图帧。"""
         uid = uuid.uuid4().hex[:8]
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
+        out_path: str | None = None
         try:
             async with MediaResolver(image_ref, media_type="image").as_path() as source:
                 src = Path(source.path)
@@ -496,6 +585,8 @@ class PicToolboxPlugin(Star):
                 out_path = os.path.join(TMP_DIR, f"pt_file_{os.getpid()}_{uid}{suffix}")
                 await loop.run_in_executor(None, shutil.copyfile, str(src), out_path)
         except Exception as e:
+            if out_path:
+                _remove(out_path)
             logger.error(f"[pic_toolbox] 提取失败: {e}")
             yield event.plain_result("图片获取失败，请稍后重试。")
             return
